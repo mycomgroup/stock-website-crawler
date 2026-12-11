@@ -39,8 +39,15 @@ class ContentChangeDetector {
     fs.writeFileSync(this.manifestPath, JSON.stringify(this.manifest, null, 2), 'utf-8');
   }
 
+  normalizeContent(content) {
+    return String(content || '')
+      .replace(/\r\n/g, '\n')
+      .replace(/^crawl_time:\s*.*$/gm, '')
+      .trim();
+  }
+
   computeHash(content) {
-    const normalized = String(content || '').replace(/\r\n/g, '\n').trim();
+    const normalized = this.normalizeContent(content);
     return crypto.createHash('sha256').update(normalized).digest('hex');
   }
 
@@ -50,8 +57,8 @@ class ContentChangeDetector {
   }
 
   computeLineDiff(previousContent = '', currentContent = '', maxPreviewLines = 20) {
-    const prevLines = String(previousContent).replace(/\r\n/g, '\n').split('\n');
-    const currLines = String(currentContent).replace(/\r\n/g, '\n').split('\n');
+    const prevLines = this.normalizeContent(previousContent).split('\n');
+    const currLines = this.normalizeContent(currentContent).split('\n');
 
     const prevSet = new Set(prevLines.map(l => l.trim()).filter(Boolean));
     const currSet = new Set(currLines.map(l => l.trim()).filter(Boolean));

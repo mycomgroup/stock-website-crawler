@@ -39,7 +39,10 @@ class BrowserCrawlProcessor {
       timeout: this.config.crawler.timeout,
       userDataDir: this.config.crawler.userDataDir,
       ignoreHTTPSErrors: this.config.crawler.ignoreHTTPSErrors === true,
-      fetchMethod: this.config.crawler.fetchMethod || 'playwright'
+      fetchMethod: this.config.crawler.fetchMethod || 'playwright',
+      ...(this.config.crawler.proxy ? { proxy: this.config.crawler.proxy } : {}),
+      ...(this.config.crawler.proxies ? { proxies: this.config.crawler.proxies } : {}),
+      ...(this.config.crawler.executablePath ? { executablePath: this.config.crawler.executablePath } : {})
     });
   }
 

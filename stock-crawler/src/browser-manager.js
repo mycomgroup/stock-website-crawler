@@ -86,6 +86,34 @@ class BrowserManager {
   }
 
   /**
+   * Find an installed system Chromium/Chrome executable path as fallback.
+   * @returns {string|null}
+   */
+  findSystemBrowserExecutable() {
+    const candidates = [
+      process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+      process.env.CHROME_EXECUTABLE_PATH,
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium'
+    ].filter(Boolean);
+
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          return candidate;
+        }
+      } catch {
+        // ignore fs access errors
+      }
+    }
+    return null;
+  }
+
+  /**
    * 启动浏览器
    * @param {Object} options - 浏览器选项
    * @param {boolean} options.headless - 是否无头模式，默认true
@@ -102,7 +130,8 @@ class BrowserManager {
       storageStatePath = null,
       userDataDir = null,
       ignoreHTTPSErrors = false,
-      fetchMethod = 'playwright'
+      fetchMethod = 'playwright',
+      executablePath = null
     } = options;
     
     this.storageStatePath = storageStatePath;
@@ -123,7 +152,8 @@ class BrowserManager {
           '--disable-blink-features=AutomationControlled',
           '--disable-features=IsolateOrigins,site-per-process',
           '--no-sandbox',
-          '--disable-setuid-sandbox'
+          '--disable-setuid-sandbox',
+          '--disable-dev-shm-usage'
         ]
       };
 
@@ -148,18 +178,33 @@ class BrowserManager {
         '--disable-blink-features=AutomationControlled',
         '--disable-features=IsolateOrigins,site-per-process',
         '--no-sandbox',
-        '--disable-setuid-sandbox'
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage'
       ]
     };
 
-    // Try to use system Chrome if available, fallback to Chromium
-    try {
-      launchOptions.channel = 'chrome';
-      this.browser = await chromium.launch(launchOptions);
-    } catch (error) {
-      // If Chrome channel fails, try without it (use bundled Chromium)
-      delete launchOptions.channel;
-      this.browser = await chromium.launch(launchOptions);
+    // Launch strategy: explicit executablePath -> Chrome channel -> bundled Playwright Chromium -> system Chromium/Chrome executable
+    if (executablePath) {
+      this.browser = await chromium.launch({ ...launchOptions, executablePath });
+    } else {
+      try {
+        launchOptions.channel = 'chrome';
+        this.browser = await chromium.launch(launchOptions);
+      } catch (chromeError) {
+        delete launchOptions.channel;
+        try {
+          this.browser = await chromium.launch(launchOptions);
+        } catch (bundledError) {
+          const systemExecutable = this.findSystemBrowserExecutable();
+          if (!systemExecutable) {
+            throw bundledError;
+          }
+          this.browser = await chromium.launch({
+            ...launchOptions,
+            executablePath: systemExecutable
+          });
+        }
+      }
     }
 
     // Create a browser context with persistent storage
@@ -244,8 +289,13 @@ class BrowserManager {
       ? stdout.replace(/<head(.*?)>/i, `<head$1><base href="${url}">`)
       : `<base href="${url}">${stdout}`;
 
-    // 使用 about:blank 避免导航超时
-    await page.goto('about:blank', { timeout: 5000 });
+    // 使用 about:blank 避免导航超时；容忍失败页向 chrome-error:// 的并发重定向竞争
+    try {
+      await page.goto('about:blank', { timeout: 5000 });
+    } catch {
+      await page.waitForLoadState('domcontentloaded', { timeout: 3000 }).catch(() => {});
+      await page.goto('about:blank', { timeout: 5000 }).catch(() => {});
+    }
     await page.setContent(withBase, {
       timeout,
       waitUntil: 'domcontentloaded'
@@ -330,7 +380,7 @@ class BrowserManager {
         }
       }
 
-      if (error?.message?.includes('ERR_BLOCKED_BY_CLIENT')) {
+      if (error?.message?.includes('ERR_BLOCKED_BY_CLIENT') || error?.message?.includes('ERR_BLOCKED_BY_ADMINISTRATOR')) {
         try {
           await this.fallbackLoadHtml(page, url, actualTimeout);
           return null;
