@@ -14,8 +14,11 @@ import LLMDataExtractor from '../parsers/llm-data-extractor.js';
 import CrawlJobService from './crawl-job-service.js';
 import UrlProcessingService from './url-processing-service.js';
 import LoginOrchestrationService from './login-orchestration-service.js';
+import SessionService from './session-service.js';
 import BrowserCrawlProcessor from './browser-crawl-processor.js';
 import MetricsAdapter from '../infrastructure/metrics-adapter.js';
+import ContentChangeDetector from '../domain/content-change-detector.js';
+import WebhookNotifier from '../infrastructure/webhook-notifier.js';
 
 function escapeCsvCell(value) {
   const str = value == null ? '' : String(value);
@@ -119,6 +122,18 @@ class CrawlerBootstrapService {
       logger,
       config
     });
+    const sessionService = new SessionService({
+      browserManager,
+      loginHandler,
+      loginOrchestrationService,
+      logger,
+      config,
+      metricsAdapter
+    });
+    const contentChangeDetector = config.crawler?.incremental === false
+      ? null
+      : new ContentChangeDetector(projectDir, logger);
+    const webhookNotifier = new WebhookNotifier(config.notifications || {}, logger);
 
     const discoverAndStoreLinks = async (page, url) => {
       let newLinks = [];
@@ -181,6 +196,9 @@ class CrawlerBootstrapService {
       browserManager,
       loginHandler,
       loginOrchestrationService,
+      sessionService,
+      contentChangeDetector,
+      webhookNotifier,
       linkFinder,
       pageParser,
       markdownGenerator,
@@ -220,6 +238,9 @@ class CrawlerBootstrapService {
       urlProcessingService,
       metricsAdapter,
       loginOrchestrationService,
+      sessionService,
+      contentChangeDetector,
+      webhookNotifier,
       browserCrawlProcessor
     };
   }

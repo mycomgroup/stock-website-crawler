@@ -15,6 +15,74 @@ class BrowserManager {
     this.storageStatePath = null;
     this.ignoreHTTPSErrors = false;
     this.execFileAsync = promisify(execFile);
+    this.proxies = [];
+    this.proxyCursor = 0;
+  }
+
+  /**
+   * Parse a proxy string or object into Playwright proxy configuration.
+   */
+  parseProxyConfig(proxyInput) {
+    if (!proxyInput) return null;
+    if (typeof proxyInput === 'object' && proxyInput.server) {
+      return proxyInput;
+    }
+    if (typeof proxyInput === 'string') {
+      try {
+        const parsed = new URL(proxyInput);
+        const proxyConfig = { server: `${parsed.protocol}//${parsed.host}` };
+        if (parsed.username) proxyConfig.username = decodeURIComponent(parsed.username);
+        if (parsed.password) proxyConfig.password = decodeURIComponent(parsed.password);
+        return proxyConfig;
+      } catch {
+        return { server: proxyInput };
+      }
+    }
+    return null;
+  }
+
+  selectNextProxy(options = {}) {
+    const list = Array.isArray(options.proxies) && options.proxies.length > 0
+      ? options.proxies
+      : (options.proxy ? [options.proxy] : this.proxies);
+
+    if (!list || list.length === 0) return null;
+    this.proxies = list;
+    const selected = list[this.proxyCursor % list.length];
+    this.proxyCursor += 1;
+    return this.parseProxyConfig(selected);
+  }
+
+  /**
+   * Detect common anti-bot challenge, CAPTCHA, or rate-limit block pages.
+   * @param {Page} page
+   * @returns {Promise<{blocked: boolean, reason: string | null}>}
+   */
+  async detectAntiBotChallenge(page) {
+    if (!page || typeof page.evaluate !== 'function') {
+      return { blocked: false, reason: null };
+    }
+
+    try {
+      const snapshot = await page.evaluate(() => ({
+        title: (document.title || '').toLowerCase(),
+        text: ((document.body && document.body.innerText) || '').slice(0, 2000).toLowerCase(),
+        hasCfChallenge: Boolean(document.querySelector('#challenge-running, #cf-wrapper, .cf-browser-verification'))
+      }));
+
+      if (snapshot.hasCfChallenge || snapshot.title.includes('just a moment') || snapshot.title.includes('attention required')) {
+        return { blocked: true, reason: 'Cloudflare challenge detected' };
+      }
+      if (snapshot.text.includes('verify you are human') || snapshot.text.includes('access denied') && snapshot.text.length < 600) {
+        return { blocked: true, reason: 'Anti-bot verification or access denied page detected' };
+      }
+      if (snapshot.title.includes('429') || (snapshot.text.includes('too many requests') && snapshot.text.length < 600)) {
+        return { blocked: true, reason: 'Rate limit (HTTP 429) detected' };
+      }
+      return { blocked: false, reason: null };
+    } catch {
+      return { blocked: false, reason: null };
+    }
   }
 
   /**
@@ -71,9 +139,11 @@ class BrowserManager {
     }
 
     // Regular launch mode
+    const selectedProxy = this.selectNextProxy(options);
     const launchOptions = {
       headless,
       timeout,
+      ...(selectedProxy ? { proxy: selectedProxy } : {}),
       args: [
         '--disable-blink-features=AutomationControlled',
         '--disable-features=IsolateOrigins,site-per-process',

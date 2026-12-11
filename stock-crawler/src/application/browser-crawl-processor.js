@@ -27,6 +27,9 @@ class BrowserCrawlProcessor {
     this.browserManager = options.browserManager || new BrowserManager();
     this.loginHandler = options.loginHandler || new LoginHandler();
     this.loginOrchestrationService = options.loginOrchestrationService || null;
+    this.sessionService = options.sessionService || null;
+    this.contentChangeDetector = options.contentChangeDetector || null;
+    this.webhookNotifier = options.webhookNotifier || null;
     this.isLoggedIn = false;
   }
 
@@ -47,6 +50,12 @@ class BrowserCrawlProcessor {
   async attemptInitialLogin() {
     if (!this.config.login.required) {
       return true;
+    }
+
+    if (this.sessionService) {
+      const success = await this.sessionService.ensureInitialLogin();
+      this.isLoggedIn = Boolean(this.sessionService.isLoggedIn);
+      return success;
     }
 
     const loginService = this.loginOrchestrationService || new LoginOrchestrationService({
@@ -74,7 +83,10 @@ class BrowserCrawlProcessor {
       await this.browserManager.goto(page, url, this.config.crawler.timeout);
       this.logger.info(`Loaded: ${url}`);
 
-      if (this.config.login.required && !this.isLoggedIn) {
+      if (this.sessionService && this.config.login.required) {
+        await this.sessionService.ensurePageAuthenticated(page, url);
+        this.isLoggedIn = Boolean(this.sessionService.isLoggedIn);
+      } else if (this.config.login.required && !this.isLoggedIn) {
         const needsLogin = await this.loginHandler.needsLogin(page);
         if (needsLogin) {
           this.logger.info('Login required on this page, attempting to log in...');
@@ -96,6 +108,14 @@ class BrowserCrawlProcessor {
       }
 
       await this.browserManager.waitForLoad(page, this.config.crawler.timeout);
+
+      if (typeof this.browserManager.detectAntiBotChallenge === 'function') {
+        const antiBot = await this.browserManager.detectAntiBotChallenge(page);
+        if (antiBot?.blocked) {
+          this.metricsAdapter?.increment('crawl_blocked_total');
+          throw new Error(`Anti-bot block detected on ${url}: ${antiBot.reason}`);
+        }
+      }
 
       // If we're in request mode, skip JS-heavy collapsible expansion
       if (this.config.crawler.fetchMethod !== 'request') {
@@ -328,6 +348,30 @@ class BrowserCrawlProcessor {
         if (pageData.llmExtraction && filepath) {
           const llmSection = `\n## LLM结构化抽取\n\n模型: ${pageData.llmExtraction.model}\n\n\`\`\`json\n${JSON.stringify(pageData.llmExtraction, null, 2)}\n\`\`\`\n`;
           fs.appendFileSync(filepath, llmSection, 'utf-8');
+        }
+
+        if (filepath && this.contentChangeDetector && fs.existsSync(filepath)) {
+          const savedContent = fs.readFileSync(filepath, 'utf-8');
+          const changeEvent = this.contentChangeDetector.record({
+            url,
+            title: pageData.title || pageTitle,
+            filename,
+            content: savedContent
+          });
+          if (changeEvent.status === 'changed') {
+            this.metricsAdapter?.increment('crawl_content_changed_total');
+            this.logger.info(
+              `Content changed (v${changeEvent.version}): +${changeEvent.addedCount}/-${changeEvent.removedCount} lines`
+            );
+            if (this.webhookNotifier?.isEnabled()) {
+              await this.webhookNotifier.notify('doc_changed', {
+                site: this.config.name,
+                ...changeEvent
+              });
+            }
+          } else if (changeEvent.status === 'unchanged') {
+            this.metricsAdapter?.increment('crawl_content_unchanged_total');
+          }
         }
 
         if (filepath && this.pageStorage) {
