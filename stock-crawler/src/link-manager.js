@@ -2,6 +2,18 @@ import fs from 'fs';
 import { isValidUrl } from './url-utils.js';
 
 /**
+ * Normalize legacy link status values to UrlStateMachine-compatible states.
+ * @param {string} status
+ * @returns {string}
+ */
+function normalizeLinkStatus(status) {
+  if (!status || status === 'pending') {
+    return 'unfetched';
+  }
+  return status;
+}
+
+/**
  * Link Manager - 负责管理URL列表的读取、写入、去重和状态跟踪
  */
 class LinkManager {
@@ -36,8 +48,12 @@ class LinkManager {
       
       this.links = lines.map(line => {
         try {
-          // 尝试解析JSON格式的链接对象
-          return JSON.parse(line);
+          // 尝试解析JSON格式的链接对象，并将历史 pending 状态归一化为 unfetched
+          const parsed = JSON.parse(line);
+          return {
+            ...parsed,
+            status: normalizeLinkStatus(parsed.status)
+          };
         } catch (e) {
           // 如果不是JSON，则作为简单URL处理
           return {
@@ -96,7 +112,7 @@ class LinkManager {
 
     const newLink = {
       url: urlKey,
-      status,
+      status: normalizeLinkStatus(status),
       addedAt: Date.now(),
       fetchedAt: null,
       retryCount: 0,
@@ -120,13 +136,13 @@ class LinkManager {
     const linkIndex = this.linkIndex.get(urlKey);
     const link = linkIndex !== undefined ? this.links[linkIndex] : null;
     if (link) {
-      link.status = status;
-      if (status === 'fetched') {
+      link.status = normalizeLinkStatus(status);
+      if (link.status === 'fetched') {
         link.fetchedAt = Date.now();
       }
 
       // 非失败状态下，清理历史错误信息，避免重试成功后仍显示旧错误
-      if (status !== 'failed' && !error) {
+      if (link.status !== 'failed' && !error) {
         link.error = null;
       }
 

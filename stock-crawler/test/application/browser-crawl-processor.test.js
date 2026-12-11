@@ -174,6 +174,7 @@ describe('BrowserCrawlProcessor', () => {
 
       expect(mockBrowserManager.launch).toHaveBeenCalledWith({
         headless: true,
+        timeout: 30000,
         userDataDir: '/tmp/user-data',
         ignoreHTTPSErrors: false,
         fetchMethod: 'playwright'
@@ -422,6 +423,55 @@ describe('BrowserCrawlProcessor', () => {
         expect.anything(),
         expect.objectContaining({ onDataChunk: expect.any(Function) })
       );
+    });
+
+    test('should pass extractionConfig and honor suggestedFilename', async () => {
+      browserCrawlProcessor.config.extraction = { enableCharts: true };
+      mockPageParser.parsePage.mockResolvedValue({
+        title: 'Ignored Title',
+        suggestedFilename: 'custom-api-doc',
+        type: 'article'
+      });
+
+      const result = await browserCrawlProcessor.processUrl('https://example.com/api');
+
+      expect(result).toBe(true);
+      expect(mockPageParser.parsePage).toHaveBeenCalledWith(
+        expect.anything(),
+        'https://example.com/api',
+        expect.objectContaining({
+          extractionConfig: { enableCharts: true }
+        })
+      );
+      expect(mockMarkdownGenerator.saveToFile).toHaveBeenCalledWith(
+        expect.any(String),
+        'custom-api-doc',
+        '/tmp/pages'
+      );
+    });
+
+    test('should skip default markdown output when parser handles output itself', async () => {
+      mockPageParser.parsePage.mockResolvedValue({
+        title: 'Multi-file Output',
+        type: 'api',
+        skipDefaultMarkdownOutput: true
+      });
+
+      const result = await browserCrawlProcessor.processUrl('https://example.com/multi');
+
+      expect(result).toBe(true);
+      expect(mockMarkdownGenerator.generate).not.toHaveBeenCalled();
+      expect(mockPageStorage.persistMarkdown).not.toHaveBeenCalled();
+      expect(mockStatsTracker.incrementFilesGenerated).not.toHaveBeenCalled();
+    });
+
+    test('should close page in finally block when parsePage throws', async () => {
+      mockPageParser.parsePage.mockRejectedValue(new Error('Boom'));
+
+      const result = await browserCrawlProcessor.processUrl('https://example.com/fail');
+
+      expect(result).toBe(false);
+      expect(mockPage.close).toHaveBeenCalled();
     });
   });
 

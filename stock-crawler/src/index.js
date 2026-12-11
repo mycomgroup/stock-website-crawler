@@ -7,6 +7,16 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+let activeCrawler = null;
+
+async function handleShutdown(signal) {
+  console.log(`\nReceived ${signal}, shutting down gracefully...`);
+  if (activeCrawler) {
+    await activeCrawler.close();
+  }
+  process.exit(0);
+}
+
 /**
  * CLI Entry Point for Stock Website Crawler
  */
@@ -40,6 +50,7 @@ async function main() {
 
     // Initialize and start crawler
     const crawler = new CrawlerMain();
+    activeCrawler = crawler;
     await crawler.initialize(resolvedConfigPath);
     await crawler.start();
 
@@ -81,6 +92,9 @@ Environment Variables:
 For more information, see README.md
   `);
 }
+
+process.on('SIGINT', () => handleShutdown('SIGINT'));
+process.on('SIGTERM', () => handleShutdown('SIGTERM'));
 
 // Handle uncaught errors
 process.on('uncaughtException', (error) => {
