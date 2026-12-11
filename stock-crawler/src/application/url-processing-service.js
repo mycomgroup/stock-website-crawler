@@ -14,8 +14,14 @@ class UrlProcessingService {
     return hasHashRoute ? url : url.split('#')[0];
   }
 
-  persistLinks() {
-    if (this.linksFile && typeof this.linkManager.saveLinks === 'function') {
+  persistLink(url) {
+    if (!this.linksFile) {
+      return;
+    }
+
+    if (typeof this.linkManager.saveLink === 'function') {
+      this.linkManager.saveLink(this.linksFile, url);
+    } else if (typeof this.linkManager.saveLinks === 'function') {
       this.linkManager.saveLinks(this.linksFile, this.linkManager.links);
     }
   }
@@ -47,7 +53,7 @@ class UrlProcessingService {
 
     if (!link) {
       this.linkManager.updateLinkStatus(url, status, error);
-      this.persistLinks();
+      this.persistLink(url);
       return;
     }
 
@@ -56,7 +62,7 @@ class UrlProcessingService {
     }
 
     UrlStateMachine.transition(link, status, { error });
-    this.persistLinks();
+    this.persistLink(url);
   }
 }
 

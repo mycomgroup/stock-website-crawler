@@ -42,6 +42,66 @@ class CrawlerMain {
   }
 
   /**
+   * Execute batch URL processing with configurable concurrency.
+   * @param {Array<{url: string}>} linksToProcess
+   */
+  async processBatch(linksToProcess) {
+    const concurrency = Math.max(1, this.config.crawler.concurrency || 1);
+    const waitMs = this.config.crawler.waitBetweenRequests || 0;
+
+    if (concurrency === 1) {
+      for (let i = 0; i < linksToProcess.length; i++) {
+        const link = linksToProcess[i];
+        this.logProgress(i + 1, linksToProcess.length);
+
+        this.urlProcessingService.markFetching(link.url);
+        const success = await this.processUrl(link.url);
+
+        if (success) {
+          this.statsTracker.incrementCrawled();
+        } else {
+          this.statsTracker.incrementFailed();
+        }
+
+        if (i < linksToProcess.length - 1 && waitMs > 0) {
+          await this.sleep(waitMs);
+        }
+      }
+      return;
+    }
+
+    let nextIndex = 0;
+    let completed = 0;
+    const workerCount = Math.min(concurrency, linksToProcess.length);
+    this.logger.info(`Running batch with concurrency=${workerCount}`);
+
+    const runWorker = async () => {
+      while (nextIndex < linksToProcess.length) {
+        const currentIndex = nextIndex++;
+        const link = linksToProcess[currentIndex];
+
+        this.urlProcessingService.markFetching(link.url);
+        const success = await this.processUrl(link.url);
+
+        if (success) {
+          this.statsTracker.incrementCrawled();
+        } else {
+          this.statsTracker.incrementFailed();
+        }
+
+        completed += 1;
+        this.logProgress(completed, linksToProcess.length);
+
+        if (nextIndex < linksToProcess.length && waitMs > 0) {
+          await this.sleep(waitMs);
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  }
+
+  /**
    * Start crawling process
    */
   async start() {
@@ -80,24 +140,8 @@ class CrawlerMain {
 
       if (linksToProcess.length === 0) {
         this.logger.info('No URLs to process in this batch. Crawling is up to date.');
-      }
-
-      for (let i = 0; i < linksToProcess.length; i++) {
-        const link = linksToProcess[i];
-        this.logProgress(i + 1, linksToProcess.length);
-
-        this.urlProcessingService.markFetching(link.url);
-        const success = await this.processUrl(link.url);
-
-        if (success) {
-          this.statsTracker.incrementCrawled();
-        } else {
-          this.statsTracker.incrementFailed();
-        }
-
-        if (i < linksToProcess.length - 1) {
-          await this.sleep(this.config.crawler.waitBetweenRequests);
-        }
+      } else {
+        await this.processBatch(linksToProcess);
       }
 
       await this.close();

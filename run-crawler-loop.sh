@@ -12,7 +12,8 @@ fi
 set -e
 
 # ==================== 配置区 ====================
-WORK_DIR="/Users/yuping/Downloads/git/stock-website-crawler/stock-crawler"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORK_DIR="${WORK_DIR:-$SCRIPT_DIR/stock-crawler}"
 CONFIG_DIR="config"
 ROUNDS_PER_TASK=10      # 每个任务跑的轮数
 PARALLEL_JOBS=5         # 并行任务数

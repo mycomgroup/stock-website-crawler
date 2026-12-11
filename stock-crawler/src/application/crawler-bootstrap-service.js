@@ -26,13 +26,38 @@ function escapeCsvCell(value) {
 }
 
 class CrawlerBootstrapService {
+  async createLinkStorage(config, projectDir, logger) {
+    const requestedType = config.crawler?.linkStorage || 'file';
+    if (requestedType !== 'sqlite') {
+      return {
+        storage: null,
+        linksFile: `${projectDir}/links.txt`
+      };
+    }
+
+    try {
+      const { default: SqliteLinkStorageRow } = await import('../storage/sqlite-link-storage-row.js');
+      const sqliteFile = `${projectDir}/links.db`;
+      logger.info(`SQLite link storage enabled: ${sqliteFile}`);
+      return {
+        storage: new SqliteLinkStorageRow(),
+        linksFile: sqliteFile
+      };
+    } catch (error) {
+      logger.warn(`SQLite link storage unavailable (${error.message}), falling back to links.txt`);
+      return {
+        storage: null,
+        linksFile: `${projectDir}/links.txt`
+      };
+    }
+  }
+
   async initialize(configPath) {
     const configManager = new ConfigManager();
     const config = configManager.loadConfig(configPath);
 
     const projectDir = `${config.output.directory}/${config.name}`;
     const logsDir = `${projectDir}/logs`;
-    const linksFile = `${projectDir}/links.txt`;
 
     if (!fs.existsSync(projectDir)) {
       fs.mkdirSync(projectDir, { recursive: true });
@@ -52,7 +77,8 @@ class CrawlerBootstrapService {
 
     logger.info(`Loaded configuration: ${config.name}`);
 
-    const linkManager = new LinkManager();
+    const { storage: linkStorage, linksFile } = await this.createLinkStorage(config, projectDir, logger);
+    const linkManager = new LinkManager({ storage: linkStorage });
     linkManager.loadLinks(linksFile);
     logger.info(`Loaded ${linkManager.links.length} links from ${linksFile}`);
 

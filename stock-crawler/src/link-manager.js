@@ -15,11 +15,13 @@ function normalizeLinkStatus(status) {
 
 /**
  * Link Manager - 负责管理URL列表的读取、写入、去重和状态跟踪
+ * 支持默认 JSONL 文件存储，以及通过 options.storage 注入 SQLite 等可替换后端。
  */
 class LinkManager {
-  constructor() {
+  constructor(options = {}) {
     this.links = [];
     this.linkIndex = new Map();
+    this.storage = options.storage || null;
   }
 
   rebuildIndex() {
@@ -30,11 +32,21 @@ class LinkManager {
   }
 
   /**
-   * 从文件加载链接列表
-   * @param {string} filePath - links.txt路径
+   * 从存储后端或文件加载链接列表
+   * @param {string} filePath - links.txt 或 links.db 路径
    * @returns {Link[]} 链接对象数组
    */
   loadLinks(filePath) {
+    if (this.storage && typeof this.storage.loadLinks === 'function') {
+      const loaded = this.storage.loadLinks(filePath) || [];
+      this.links = loaded.map(link => ({
+        ...link,
+        status: normalizeLinkStatus(link.status)
+      }));
+      this.rebuildIndex();
+      return this.links;
+    }
+
     // 如果文件不存在，返回空数组
     if (!fs.existsSync(filePath)) {
       this.links = [];
@@ -76,11 +88,16 @@ class LinkManager {
   }
 
   /**
-   * 保存链接列表到文件
-   * @param {string} filePath - links.txt路径
+   * 保存链接列表到存储后端或文件
+   * @param {string} filePath - links.txt 或 links.db 路径
    * @param {Link[]} links - 链接对象数组
    */
   saveLinks(filePath, links) {
+    if (this.storage && typeof this.storage.saveLinks === 'function') {
+      this.storage.saveLinks(filePath, links);
+      return;
+    }
+
     try {
       // 将每个链接对象转换为JSON字符串，每行一个
       const content = links.map(link => JSON.stringify(link)).join('\n');
@@ -88,6 +105,26 @@ class LinkManager {
     } catch (error) {
       throw new Error(`保存链接文件失败: ${error.message}`);
     }
+  }
+
+  /**
+   * 增量持久化单个链接（若底层存储支持 upsertLink 则避免全表重写）
+   * @param {string} filePath
+   * @param {string} url
+   */
+  saveLink(filePath, url) {
+    if (this.storage && typeof this.storage.upsertLink === 'function') {
+      const hasHashRoute = /#\/[^/]+(?:\/|$)/.test(url);
+      const urlKey = hasHashRoute ? url : url.split('#')[0];
+      const linkIndex = this.linkIndex.get(urlKey);
+      const link = linkIndex !== undefined ? this.links[linkIndex] : null;
+      if (link) {
+        this.storage.upsertLink(filePath, link);
+        return;
+      }
+    }
+
+    this.saveLinks(filePath, this.links);
   }
 
   /**

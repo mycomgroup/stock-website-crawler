@@ -390,4 +390,43 @@ describe('CrawlerMain Integration Tests', () => {
       expect(crawler.config.login.required).toBe(false);
     });
   });
+
+  describe('processBatch concurrency', () => {
+    test('should process URLs concurrently when crawler.concurrency > 1', async () => {
+      const config = {
+        name: 'concurrent-crawler',
+        seedUrls: ['https://example.com/1', 'https://example.com/2', 'https://example.com/3'],
+        urlRules: { include: ['.*'], exclude: [] },
+        login: { required: false },
+        crawler: {
+          headless: true,
+          timeout: 30000,
+          waitBetweenRequests: 0,
+          maxRetries: 1,
+          concurrency: 3
+        },
+        output: { directory: testOutputDir, format: 'markdown' }
+      };
+
+      fs.writeFileSync(testConfigPath, JSON.stringify(config, null, 2));
+      await crawler.initialize(testConfigPath);
+
+      let active = 0;
+      let maxActive = 0;
+      crawler.browserCrawlProcessor.processUrl = jest.fn(async (url) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise(resolve => setTimeout(resolve, 20));
+        active -= 1;
+        crawler.urlProcessingService.markFetched(url);
+        return true;
+      });
+
+      await crawler.processBatch(crawler.linkManager.links);
+
+      expect(maxActive).toBeGreaterThan(1);
+      expect(crawler.statsTracker.getStats().crawledUrls).toBe(3);
+      expect(crawler.linkManager.links.every(l => l.status === 'fetched')).toBe(true);
+    });
+  });
 });

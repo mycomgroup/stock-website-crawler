@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
  * 特点：
  * - 查询状态/重试次数等字段更直接
  * - schema 清晰，便于后续扩展索引
+ * - 支持单条 upsertLink 增量更新，避免全表重写
  */
 class SqliteLinkStorageRow {
   constructor() {
@@ -56,6 +57,35 @@ class SqliteLinkStorageRow {
         retryCount: row.retry_count,
         error: row.error
       }));
+    } finally {
+      db.close();
+    }
+  }
+
+  upsertLink(filePath, link) {
+    const db = this.ensureDatabase(filePath);
+    try {
+      const stmt = db.prepare(`
+        INSERT INTO ${this.tableName} (
+          url, status, added_at, fetched_at, retry_count, error
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(url) DO UPDATE SET
+          status = excluded.status,
+          fetched_at = excluded.fetched_at,
+          retry_count = excluded.retry_count,
+          error = excluded.error
+      `);
+
+      stmt.run(
+        link.url,
+        link.status,
+        link.addedAt ?? Date.now(),
+        link.fetchedAt ?? null,
+        link.retryCount ?? 0,
+        link.error ?? null
+      );
+    } catch (error) {
+      throw new Error(`更新SQLite链接失败: ${error.message}`);
     } finally {
       db.close();
     }
