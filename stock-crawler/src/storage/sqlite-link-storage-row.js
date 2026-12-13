@@ -1,6 +1,20 @@
 import fs from 'fs';
 import path from 'path';
-import { DatabaseSync } from 'node:sqlite';
+import { createRequire } from 'module';
+
+const require = createRequire(import.meta.url);
+let cachedDatabaseSync = null;
+
+function getDatabaseSync() {
+  if (!cachedDatabaseSync) {
+    try {
+      ({ DatabaseSync: cachedDatabaseSync } = require('node:sqlite'));
+    } catch (error) {
+      throw new Error(`node:sqlite is unavailable in this Node.js runtime (${process.version}): ${error.message}`);
+    }
+  }
+  return cachedDatabaseSync;
+}
 
 /**
  * SQLite 存储实现 A：结构化字段存储（每个字段独立列）
@@ -21,6 +35,7 @@ class SqliteLinkStorageRow {
       fs.mkdirSync(dirPath, { recursive: true });
     }
 
+    const DatabaseSync = getDatabaseSync();
     const db = new DatabaseSync(filePath);
     db.exec(`
       CREATE TABLE IF NOT EXISTS ${this.tableName} (
