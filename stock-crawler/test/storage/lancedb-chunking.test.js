@@ -27,4 +27,10 @@ describe('LanceDB chunking & local embedding', () => {
     const norm = Math.sqrt(v1.reduce((acc, x) => acc + x * x, 0));
     expect(norm).toBeCloseTo(1, 3);
   });
+  test('clamps overlapChars >= maxChunkChars without infinite loop', () => {
+    const text = '# Long\n' + 'A'.repeat(250);
+    const chunks = chunkMarkdown(text, { maxChunkChars: 100, overlapChars: 150 });
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.length).toBeLessThan(20);
+  });
 });

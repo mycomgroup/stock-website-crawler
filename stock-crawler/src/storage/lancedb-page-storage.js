@@ -8,8 +8,9 @@ import path from 'path';
  * @returns {Array<{chunkIndex: number, heading: string, text: string}>}
  */
 export function chunkMarkdown(markdown, options = {}) {
-  const maxChunkChars = options.maxChunkChars || 1500;
-  const overlapChars = options.overlapChars || 150;
+  const maxChunkChars = Math.max(1, options.maxChunkChars || 1500);
+  const rawOverlap = options.overlapChars ?? 150;
+  const overlapChars = Math.min(Math.max(0, rawOverlap), Math.floor(maxChunkChars / 2));
   const normalized = String(markdown || '').replace(/\r\n/g, '\n').trim();
   if (!normalized) {
     return [];
@@ -55,7 +56,7 @@ export function chunkMarkdown(markdown, options = {}) {
         text: section.text.slice(start, end)
       });
       if (end >= section.text.length) break;
-      start = Math.max(0, end - overlapChars);
+      start = Math.max(start + 1, end - overlapChars);
     }
   }
 
@@ -125,14 +126,23 @@ class LanceDbPageStorage {
     try {
       this.table = await db.openTable(this.tableName);
     } catch {
-      this.table = await db.createTable(this.tableName, []);
+      try {
+        this.table = await db.createTable(this.tableName, []);
+      } catch {
+        // Real LanceDB may reject empty schema-less table creation; defer to first insert
+        this.table = null;
+      }
     }
 
     if (this.enableChunking) {
       try {
         this.chunksTable = await db.openTable(this.chunksTableName);
       } catch {
-        this.chunksTable = await db.createTable(this.chunksTableName, []);
+        try {
+          this.chunksTable = await db.createTable(this.chunksTableName, []);
+        } catch {
+          this.chunksTable = null;
+        }
       }
     }
 
@@ -175,18 +185,22 @@ class LanceDbPageStorage {
     const content = fs.readFileSync(filepath, 'utf-8');
     const crawledAt = new Date().toISOString();
 
-    await this.table.add([
-      {
-        url,
-        title: title || 'Untitled',
-        filename,
-        content,
-        contentLength: content.length,
-        crawledAt
-      }
-    ]);
+    const pageRow = {
+      url,
+      title: title || 'Untitled',
+      filename,
+      content,
+      contentLength: content.length,
+      crawledAt
+    };
 
-    if (this.enableChunking && this.chunksTable) {
+    if (!this.table && this.db) {
+      this.table = await this.db.createTable(this.tableName, [pageRow]);
+    } else if (this.table) {
+      await this.table.add([pageRow]);
+    }
+
+    if (this.enableChunking && (this.chunksTable || this.db)) {
       const chunks = chunkMarkdown(content, {
         maxChunkChars: this.embeddingConfig.maxChunkChars,
         overlapChars: this.embeddingConfig.overlapChars
@@ -207,7 +221,11 @@ class LanceDbPageStorage {
             crawledAt
           });
         }
-        await this.chunksTable.add(rows);
+        if (!this.chunksTable && this.db) {
+          this.chunksTable = await this.db.createTable(this.chunksTableName, rows);
+        } else if (this.chunksTable) {
+          await this.chunksTable.add(rows);
+        }
       }
     }
 

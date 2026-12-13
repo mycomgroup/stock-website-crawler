@@ -138,8 +138,15 @@ export class CrawlerMcpServer {
       }
 
       if (score > 0) {
-        const firstTermIdx = lower.indexOf(terms[0]);
-        const snippetStart = Math.max(0, firstTermIdx - 120);
+        let firstTermIdx = -1;
+        for (const term of terms) {
+          const idx = lower.indexOf(term);
+          if (idx !== -1) {
+            firstTermIdx = idx;
+            break;
+          }
+        }
+        const snippetStart = firstTermIdx >= 0 ? Math.max(0, firstTermIdx - 120) : 0;
         const snippet = content.slice(snippetStart, snippetStart + 320).replace(/\s+/g, ' ').trim();
         const titleMatch = content.match(/^#\s+(.+)$/m);
         scored.push({
@@ -160,13 +167,15 @@ export class CrawlerMcpServer {
     if (!resolved.startsWith(rootResolved + path.sep) && resolved !== rootResolved) {
       throw new Error('Access denied: path outside output directory');
     }
-    if (!fs.existsSync(resolved)) {
+    if (!relativePath || !fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
       throw new Error(`Document not found: ${relativePath}`);
     }
 
+    const safeStartLine = Math.max(1, Number.parseInt(startLine, 10) || 1);
+    const safeMaxLines = Math.max(1, Number.parseInt(maxLines, 10) || 200);
     const lines = fs.readFileSync(resolved, 'utf-8').split('\n');
-    const startIdx = Math.max(0, startLine - 1);
-    const slice = lines.slice(startIdx, startIdx + maxLines);
+    const startIdx = safeStartLine - 1;
+    const slice = lines.slice(startIdx, startIdx + safeMaxLines);
     return {
       relativePath,
       totalLines: lines.length,

@@ -146,17 +146,22 @@ class CrawlerBootstrapService {
         newLinks = await parser.discoverLinks(page);
       } else {
         newLinks = await linkFinder.extractLinks(page, config.urlRules, {
-          fetchMethod: config.crawler.fetchMethod
+          fetchMethod: config.crawler.fetchMethod,
+          baseUrl: url
         });
       }
 
       if (newLinks.length > 0) {
-        logger.info(`Found ${newLinks.length} new links`);
+        const beforeCount = linkManager.links.length;
         newLinks.forEach(link => {
           linkManager.addLink(link, 'unfetched');
         });
-        statsTracker.addNewLinks(newLinks.length);
-        linkManager.saveLinks(linksFile, linkManager.links);
+        const addedCount = Math.max(0, linkManager.links.length - beforeCount);
+        if (addedCount > 0) {
+          logger.info(`Found ${addedCount} new links`);
+          statsTracker.addNewLinks(addedCount);
+          linkManager.saveLinks(linksFile, linkManager.links);
+        }
       }
     };
 

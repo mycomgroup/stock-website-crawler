@@ -80,4 +80,24 @@ describe('CrawlerMcpServer', () => {
     expect(changes).toHaveLength(1);
     expect(changes[0].version).toBe(2);
   });
+  test('centers snippet on matching secondary term and rejects directory paths', async () => {
+    const searchRes = await server.handleRequest({
+      jsonrpc: '2.0',
+      id: 99,
+      method: 'tools/call',
+      params: { name: 'search_crawled_docs', arguments: { query: 'nonexistentterm resolution', limit: 5 } }
+    });
+    const hits = JSON.parse(searchRes.result.content[0].text);
+    expect(hits.length).toBeGreaterThanOrEqual(1);
+    expect(hits[0].snippet.toLowerCase()).toContain('resolution');
+
+    const dirRes = await server.handleRequest({
+      jsonrpc: '2.0',
+      id: 100,
+      method: 'tools/call',
+      params: { name: 'read_crawled_doc', arguments: { relativePath: 'finnhub' } }
+    });
+    expect(dirRes.result.isError).toBe(true);
+    expect(dirRes.result.content[0].text).toContain('Document not found');
+  });
 });

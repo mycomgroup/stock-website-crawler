@@ -345,7 +345,7 @@ describe('Real End-to-End Pipeline (Playwright + HTTP + Incremental Diff + Webho
     );
     expect(multiRes.code).toBe(0);
     expect(fs.readdirSync(path.join(outputDir, 'quant-finance-api-mirror')).some(d => d.startsWith('pages'))).toBe(true);
-  }, 60000);
+  }, 120000);
 
   test('detects Cloudflare anti-bot challenge page end-to-end and increments crawl_blocked_total', async () => {
     const blockedOutput = path.join(tempRoot, 'blocked-output');

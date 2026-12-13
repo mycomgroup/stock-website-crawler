@@ -11,6 +11,7 @@ class SessionService {
     this.config = config;
     this.metricsAdapter = metricsAdapter;
     this.isLoggedIn = false;
+    this._reloginPromise = null;
   }
 
   isLoginRequired() {
@@ -49,6 +50,15 @@ class SessionService {
       return true;
     }
 
+    // Single-flight guard: if another concurrent worker is already re-authenticating, await it
+    if (this._reloginPromise) {
+      const sharedSuccess = await this._reloginPromise;
+      if (sharedSuccess && page.url() !== targetUrl) {
+        await this.browserManager.goto(page, targetUrl, this.config.crawler.timeout);
+      }
+      return sharedSuccess;
+    }
+
     const wasLoggedIn = this.isLoggedIn;
     if (wasLoggedIn) {
       this.logger?.warn(`Session appears expired on ${targetUrl}, attempting re-login...`);
@@ -57,26 +67,37 @@ class SessionService {
       this.logger?.info('Login required on this page, attempting to log in...');
     }
 
-    const loginSuccess = await this.loginHandler.login(page, {
-      username: this.config.login.username,
-      password: this.config.login.password
-    });
+    const doLogin = async () => {
+      const loginSuccess = await this.loginHandler.login(page, {
+        username: this.config.login.username,
+        password: this.config.login.password
+      });
 
-    if (loginSuccess) {
-      this.logger?.info(wasLoggedIn ? 'Session re-login successful' : 'Login successful');
-      this.isLoggedIn = true;
-      this.metricsAdapter?.increment('login_success_total');
-
-      if (page.url() !== targetUrl) {
-        await this.browserManager.goto(page, targetUrl, this.config.crawler.timeout);
+      if (loginSuccess) {
+        this.logger?.info(wasLoggedIn ? 'Session re-login successful' : 'Login successful');
+        this.isLoggedIn = true;
+        this.metricsAdapter?.increment('login_success_total');
+        return true;
       }
-      return true;
+
+      this.isLoggedIn = false;
+      this.logger?.warn(wasLoggedIn ? 'Session re-login failed' : 'Login failed on this page');
+      this.metricsAdapter?.increment('login_failed_total');
+      return false;
+    };
+
+    this._reloginPromise = doLogin();
+    let loginSuccess = false;
+    try {
+      loginSuccess = await this._reloginPromise;
+    } finally {
+      this._reloginPromise = null;
     }
 
-    this.isLoggedIn = false;
-    this.logger?.warn(wasLoggedIn ? 'Session re-login failed' : 'Login failed on this page');
-    this.metricsAdapter?.increment('login_failed_total');
-    return false;
+    if (loginSuccess && page.url() !== targetUrl) {
+      await this.browserManager.goto(page, targetUrl, this.config.crawler.timeout);
+    }
+    return loginSuccess;
   }
 }
 
