@@ -19,6 +19,8 @@ function closeServer(server) {
   return new Promise((resolve) => {
     if (!server) return resolve();
     server.close(() => resolve());
+    server.closeIdleConnections?.();
+    server.closeAllConnections?.();
   });
 }
 
