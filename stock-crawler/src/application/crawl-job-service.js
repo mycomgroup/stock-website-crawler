@@ -4,7 +4,26 @@ class CrawlJobService {
     this.config = config;
   }
 
+  requeueExpiredLinks(now = Date.now()) {
+    const ttlHours = this.config?.crawler?.recrawlTtlHours;
+    if (!ttlHours || ttlHours <= 0 || !Array.isArray(this.linkManager.links)) {
+      return 0;
+    }
+
+    const ttlMs = ttlHours * 3600 * 1000;
+    let requeued = 0;
+    for (const link of this.linkManager.links) {
+      if (link.status === 'fetched' && link.fetchedAt && (now - link.fetchedAt) >= ttlMs) {
+        link.status = 'unfetched';
+        link.error = null;
+        requeued += 1;
+      }
+    }
+    return requeued;
+  }
+
   buildLinksToProcess(batchSize) {
+    this.requeueExpiredLinks();
     const unfetchedLinks = typeof this.linkManager.getUnfetchedLinks === 'function'
       ? this.linkManager.getUnfetchedLinks()
       : (this.linkManager.links || []).filter(link => link.status === 'unfetched');

@@ -36,7 +36,7 @@ class MintlifyParser extends BaseParser {
   async parse(page, url, options = {}) {
     try {
       // 等待页面加载
-      await page.waitForSelector('.mdx-content, .prose', { timeout: 10000 }).catch(() => {});
+      await page.waitForSelector('.mdx-content, .prose, main, article', { timeout: 3000 }).catch(() => {});
 
       const data = await page.evaluate(() => {
         const result = {
@@ -62,7 +62,7 @@ class MintlifyParser extends BaseParser {
         }
 
         // 3. 提取主要内容 (.mdx-content)
-        const mainContent = document.querySelector('.mdx-content');
+        const mainContent = document.querySelector('.mdx-content') || document.querySelector('.prose') || document.querySelector('main') || document.querySelector('article') || document.body;
         if (mainContent) {
           // 提取所有段落、标题、列表等
           const processContent = (container) => {
@@ -185,18 +185,19 @@ class MintlifyParser extends BaseParser {
           result.sections = processContent(mainContent);
         }
 
-        // 4. 提取代码块
+        // 4. 提取代码块（跳过已被 <pre><code> 覆盖的外层 <pre>，避免重复提取）
+        const seenCode = new Set();
         document.querySelectorAll('.code-block, pre code, pre').forEach((codeEl, index) => {
+          if (codeEl.tagName === 'PRE' && codeEl.querySelector('code')) {
+            return;
+          }
           let code = '';
           let language = '';
 
           if (codeEl.tagName === 'CODE') {
             code = codeEl.textContent.trim();
-            const langMatch = codeEl.className.match(/language-(\w+)/);
+            const langMatch = (codeEl.className || '').match(/language-(\w+)/);
             if (langMatch) language = langMatch[1];
-          } else if (codeEl.tagName === 'PRE') {
-            const codeChild = codeEl.querySelector('code');
-            code = codeChild ? codeChild.textContent.trim() : codeEl.textContent.trim();
           } else {
             code = codeEl.textContent.trim();
           }
@@ -204,7 +205,8 @@ class MintlifyParser extends BaseParser {
           // 清理 "Copy" 和 "Ask AI" 等按钮文本
           code = code.replace(/^(Copy|Ask AI)\n?/gm, '').trim();
 
-          if (code && code.length > 20) {
+          if (code && code.length > 20 && !seenCode.has(code)) {
+            seenCode.add(code);
             result.codeBlocks.push({ language, code, index });
           }
         });

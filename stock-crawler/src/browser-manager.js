@@ -15,6 +15,102 @@ class BrowserManager {
     this.storageStatePath = null;
     this.ignoreHTTPSErrors = false;
     this.execFileAsync = promisify(execFile);
+    this.proxies = [];
+    this.proxyCursor = 0;
+  }
+
+  /**
+   * Parse a proxy string or object into Playwright proxy configuration.
+   */
+  parseProxyConfig(proxyInput) {
+    if (!proxyInput) return null;
+    if (typeof proxyInput === 'object' && proxyInput.server) {
+      return proxyInput;
+    }
+    if (typeof proxyInput === 'string') {
+      try {
+        const parsed = new URL(proxyInput);
+        const proxyConfig = { server: `${parsed.protocol}//${parsed.host}` };
+        if (parsed.username) proxyConfig.username = decodeURIComponent(parsed.username);
+        if (parsed.password) proxyConfig.password = decodeURIComponent(parsed.password);
+        return proxyConfig;
+      } catch {
+        return { server: proxyInput };
+      }
+    }
+    return null;
+  }
+
+  selectNextProxy(options = {}) {
+    const list = Array.isArray(options.proxies) && options.proxies.length > 0
+      ? options.proxies
+      : (options.proxy ? [options.proxy] : this.proxies);
+
+    if (!list || list.length === 0) return null;
+    this.proxies = list;
+    const selected = list[this.proxyCursor % list.length];
+    this.proxyCursor += 1;
+    return this.parseProxyConfig(selected);
+  }
+
+  /**
+   * Detect common anti-bot challenge, CAPTCHA, or rate-limit block pages.
+   * @param {Page} page
+   * @returns {Promise<{blocked: boolean, reason: string | null}>}
+   */
+  async detectAntiBotChallenge(page) {
+    if (!page || typeof page.evaluate !== 'function') {
+      return { blocked: false, reason: null };
+    }
+
+    try {
+      const snapshot = await page.evaluate(() => ({
+        title: (document.title || '').toLowerCase(),
+        text: ((document.body && document.body.innerText) || '').slice(0, 2000).toLowerCase(),
+        hasCfChallenge: Boolean(document.querySelector('#challenge-running, #cf-wrapper, .cf-browser-verification'))
+      }));
+
+      if (snapshot.hasCfChallenge || snapshot.title.includes('just a moment') || snapshot.title.includes('attention required')) {
+        return { blocked: true, reason: 'Cloudflare challenge detected' };
+      }
+      if (snapshot.text.includes('verify you are human') || snapshot.text.includes('access denied') && snapshot.text.length < 600) {
+        return { blocked: true, reason: 'Anti-bot verification or access denied page detected' };
+      }
+      if (snapshot.title.includes('429') || (snapshot.text.includes('too many requests') && snapshot.text.length < 600)) {
+        return { blocked: true, reason: 'Rate limit (HTTP 429) detected' };
+      }
+      return { blocked: false, reason: null };
+    } catch {
+      return { blocked: false, reason: null };
+    }
+  }
+
+  /**
+   * Find an installed system Chromium/Chrome executable path as fallback.
+   * @returns {string|null}
+   */
+  findSystemBrowserExecutable() {
+    const candidates = [
+      process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+      process.env.CHROME_EXECUTABLE_PATH,
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium'
+    ].filter(Boolean);
+
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          return candidate;
+        }
+      } catch {
+        // ignore fs access errors
+      }
+    }
+    return null;
   }
 
   /**
@@ -34,7 +130,8 @@ class BrowserManager {
       storageStatePath = null,
       userDataDir = null,
       ignoreHTTPSErrors = false,
-      fetchMethod = 'playwright'
+      fetchMethod = 'playwright',
+      executablePath = null
     } = options;
     
     this.storageStatePath = storageStatePath;
@@ -55,7 +152,8 @@ class BrowserManager {
           '--disable-blink-features=AutomationControlled',
           '--disable-features=IsolateOrigins,site-per-process',
           '--no-sandbox',
-          '--disable-setuid-sandbox'
+          '--disable-setuid-sandbox',
+          '--disable-dev-shm-usage'
         ]
       };
 
@@ -71,25 +169,42 @@ class BrowserManager {
     }
 
     // Regular launch mode
+    const selectedProxy = this.selectNextProxy(options);
     const launchOptions = {
       headless,
       timeout,
+      ...(selectedProxy ? { proxy: selectedProxy } : {}),
       args: [
         '--disable-blink-features=AutomationControlled',
         '--disable-features=IsolateOrigins,site-per-process',
         '--no-sandbox',
-        '--disable-setuid-sandbox'
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage'
       ]
     };
 
-    // Try to use system Chrome if available, fallback to Chromium
-    try {
-      launchOptions.channel = 'chrome';
-      this.browser = await chromium.launch(launchOptions);
-    } catch (error) {
-      // If Chrome channel fails, try without it (use bundled Chromium)
-      delete launchOptions.channel;
-      this.browser = await chromium.launch(launchOptions);
+    // Launch strategy: explicit executablePath -> Chrome channel -> bundled Playwright Chromium -> system Chromium/Chrome executable
+    if (executablePath) {
+      this.browser = await chromium.launch({ ...launchOptions, executablePath });
+    } else {
+      try {
+        launchOptions.channel = 'chrome';
+        this.browser = await chromium.launch(launchOptions);
+      } catch (chromeError) {
+        delete launchOptions.channel;
+        try {
+          this.browser = await chromium.launch(launchOptions);
+        } catch (bundledError) {
+          const systemExecutable = this.findSystemBrowserExecutable();
+          if (!systemExecutable) {
+            throw bundledError;
+          }
+          this.browser = await chromium.launch({
+            ...launchOptions,
+            executablePath: systemExecutable
+          });
+        }
+      }
     }
 
     // Create a browser context with persistent storage
@@ -174,8 +289,13 @@ class BrowserManager {
       ? stdout.replace(/<head(.*?)>/i, `<head$1><base href="${url}">`)
       : `<base href="${url}">${stdout}`;
 
-    // 使用 about:blank 避免导航超时
-    await page.goto('about:blank', { timeout: 5000 });
+    // 使用 about:blank 避免导航超时；容忍失败页向 chrome-error:// 的并发重定向竞争
+    try {
+      await page.goto('about:blank', { timeout: 5000 });
+    } catch {
+      await page.waitForLoadState('domcontentloaded', { timeout: 3000 }).catch(() => {});
+      await page.goto('about:blank', { timeout: 5000 }).catch(() => {});
+    }
     await page.setContent(withBase, {
       timeout,
       waitUntil: 'domcontentloaded'
@@ -260,7 +380,7 @@ class BrowserManager {
         }
       }
 
-      if (error?.message?.includes('ERR_BLOCKED_BY_CLIENT')) {
+      if (error?.message?.includes('ERR_BLOCKED_BY_CLIENT') || error?.message?.includes('ERR_BLOCKED_BY_ADMINISTRATOR')) {
         try {
           await this.fallbackLoadHtml(page, url, actualTimeout);
           return null;

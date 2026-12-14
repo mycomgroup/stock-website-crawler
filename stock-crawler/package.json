@@ -10,7 +10,10 @@
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
     "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch",
     "template:pipeline": "node src/template-pipeline-cli.js",
-    "bootstrap:hao123": "node scripts/bootstrap-hao123-sites.js"
+    "bootstrap:hao123": "node scripts/bootstrap-hao123-sites.js",
+    "crawl:all": "node src/multi-site-runner.js",
+    "mcp": "node src/mcp/crawler-mcp-server.js",
+    "test:server": "node scripts/local-test-server.js"
   },
   "keywords": [
     "crawler",

@@ -77,11 +77,84 @@ class MarkdownGenerator {
    * @param {PageData} pageData - 页面数据
    * @returns {string} Markdown文本
    */
+  /**
+   * 生成 Mintlify / 通用文档页面的 Markdown
+   * @param {Object} pageData - 页面数据
+   * @returns {string} Markdown文本
+   */
+  generateMintlifyDoc(pageData) {
+    const sections = [];
+    sections.push(`# ${pageData.title || 'Untitled'}`);
+
+    if (pageData.url) {
+      sections.push(`## 源URL\n\n${pageData.url}`);
+    }
+
+    if (pageData.description) {
+      sections.push(pageData.description);
+    }
+
+    if (Array.isArray(pageData.content) && pageData.content.length > 0) {
+      for (const item of pageData.content) {
+        if (!item) continue;
+        if (item.type === 'heading' && item.content) {
+          const level = Math.min(Math.max(item.level || 2, 2), 6);
+          sections.push(`${'#'.repeat(level)} ${item.content}`);
+        } else if ((item.type === 'paragraph' || item.type === 'text') && item.content) {
+          sections.push(item.content);
+        } else if (item.type === 'list' && Array.isArray(item.items) && item.items.length > 0) {
+          const lines = item.items.map((li, idx) => item.listType === 'ol' ? `${idx + 1}. ${li}` : `- ${li}`);
+          sections.push(lines.join('\n'));
+        } else if (item.type === 'table') {
+          let headers = item.headers || [];
+          let rows = item.rows || [];
+          if ((!headers.length && !rows.length) && Array.isArray(item.data) && item.data.length > 0) {
+            headers = item.data[0] || [];
+            rows = item.data.slice(1);
+          }
+          if (headers.length > 0 || rows.length > 0) {
+            const tableLines = [];
+            if (headers.length > 0) {
+              tableLines.push('| ' + headers.join(' | ') + ' |');
+              tableLines.push('| ' + headers.map(() => '---').join(' | ') + ' |');
+            }
+            for (const row of rows) {
+              tableLines.push('| ' + row.join(' | ') + ' |');
+            }
+            sections.push(tableLines.join('\n'));
+          }
+        } else if (item.type === 'warning' && item.content) {
+          sections.push(`> **Warning:** ${item.content}`);
+        } else if (item.type === 'note' && item.content) {
+          sections.push(`> **Note:** ${item.content}`);
+        }
+      }
+    }
+
+    if (Array.isArray(pageData.codeBlocks) && pageData.codeBlocks.length > 0) {
+      const codeParts = ['## 代码示例'];
+      pageData.codeBlocks.forEach((block) => {
+        if (block && block.code) {
+          codeParts.push(`\`\`\`${block.language || ''}\n${block.code}\n\`\`\``);
+        }
+      });
+      if (codeParts.length > 1) {
+        sections.push(codeParts.join('\n\n'));
+      }
+    }
+
+    return sections.join('\n\n') + '\n';
+  }
+
   generate(pageData) {
     let markdown = '';
 
     if (pageData.type === 'google-discovery-doc') {
       markdown = this.generateGoogleDiscoveryDoc(pageData);
+    }
+
+    if (!markdown && pageData.type === 'mintlify-doc') {
+      markdown = this.generateMintlifyDoc(pageData);
     }
 
     // MCP 文档类型使用统一 MCP 格式

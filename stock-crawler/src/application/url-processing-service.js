@@ -2,10 +2,28 @@ import UrlStateMachine from '../domain/url-state-machine.js';
 import RetryPolicy from '../domain/retry-policy.js';
 
 class UrlProcessingService {
-  constructor(linkManager, logger, maxRetries = 3) {
+  constructor(linkManager, logger, maxRetries = 3, linksFile = null) {
     this.linkManager = linkManager;
     this.logger = logger;
     this.retryPolicy = new RetryPolicy(maxRetries);
+    this.linksFile = linksFile;
+  }
+
+  normalizeUrl(url) {
+    const hasHashRoute = /#\/[^/]+(?:\/|$)/.test(url);
+    return hasHashRoute ? url : url.split('#')[0];
+  }
+
+  persistLink(url) {
+    if (!this.linksFile) {
+      return;
+    }
+
+    if (typeof this.linkManager.saveLink === 'function') {
+      this.linkManager.saveLink(this.linksFile, url);
+    } else if (typeof this.linkManager.saveLinks === 'function') {
+      this.linkManager.saveLinks(this.linksFile, this.linkManager.links);
+    }
   }
 
   markFetching(url) {
@@ -30,15 +48,21 @@ class UrlProcessingService {
   }
 
   updateStatus(url, status, error = null) {
-    const normalizedUrl = url.split('#')[0];
+    const normalizedUrl = this.normalizeUrl(url);
     const link = this.linkManager.links.find(item => item.url === normalizedUrl);
 
     if (!link) {
       this.linkManager.updateLinkStatus(url, status, error);
+      this.persistLink(url);
       return;
     }
 
+    if (link.status === 'pending') {
+      link.status = 'unfetched';
+    }
+
     UrlStateMachine.transition(link, status, { error });
+    this.persistLink(url);
   }
 }
 

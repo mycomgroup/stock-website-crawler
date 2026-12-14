@@ -98,6 +98,26 @@ class ConfigManager {
       throw new Error('配置字段 crawler.ignoreHTTPSErrors 必须是布尔类型');
     }
 
+    if ('concurrency' in config.crawler && (!Number.isInteger(config.crawler.concurrency) || config.crawler.concurrency <= 0)) {
+      throw new Error('配置字段 crawler.concurrency 必须是正整数');
+    }
+
+    if ('linkStorage' in config.crawler && !['file', 'sqlite'].includes(config.crawler.linkStorage)) {
+      throw new Error('配置字段 crawler.linkStorage 必须是 file 或 sqlite');
+    }
+
+    if ('recrawlTtlHours' in config.crawler && (typeof config.crawler.recrawlTtlHours !== 'number' || config.crawler.recrawlTtlHours <= 0)) {
+      throw new Error('配置字段 crawler.recrawlTtlHours 必须是正数');
+    }
+
+    if ('incremental' in config.crawler && typeof config.crawler.incremental !== 'boolean') {
+      throw new Error('配置字段 crawler.incremental 必须是布尔类型');
+    }
+
+    if ('proxies' in config.crawler && !Array.isArray(config.crawler.proxies)) {
+      throw new Error('配置字段 crawler.proxies 必须是数组类型');
+    }
+
     // 验证 output 必需字段
     if (!('directory' in config.output)) {
       throw new Error('配置字段 output.directory 必须存在');

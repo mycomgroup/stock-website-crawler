@@ -79,7 +79,7 @@ describe('CrawlerMain Integration Tests', () => {
       expect(crawler.browserManager).toBeDefined();
     });
 
-    test('should initialize seed URLs with pending status', async () => {
+    test('should initialize seed URLs with unfetched status', async () => {
       const config = {
         name: 'test-crawler',
         seedUrls: ['https://example.com'],
@@ -108,8 +108,8 @@ describe('CrawlerMain Integration Tests', () => {
 
       const seedLink = crawler.linkManager.links.find(l => l.url === 'https://example.com');
       expect(seedLink).toBeDefined();
-      // Initial seed URLs are set to 'pending' status
-      expect(seedLink.status).toBe('pending');
+      // Initial seed URLs are set to 'unfetched' status for UrlStateMachine compatibility
+      expect(seedLink.status).toBe('unfetched');
     });
 
     test('should create links.txt with seed URLs if not exists', async () => {
@@ -154,6 +154,36 @@ describe('CrawlerMain Integration Tests', () => {
       if (fs.existsSync('./links.txt')) {
         fs.unlinkSync('./links.txt');
       }
+    });
+
+    test('should wire layered application, domain, and storage services and normalize legacy pending links', async () => {
+      const projectDir = path.join(testOutputDir, 'legacy-crawler');
+      fs.mkdirSync(projectDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(projectDir, 'links.txt'),
+        JSON.stringify({ url: 'https://example.com/legacy', status: 'pending', retryCount: 0 }),
+        'utf-8'
+      );
+
+      const config = {
+        name: 'legacy-crawler',
+        seedUrls: ['https://example.com/legacy'],
+        urlRules: { include: ['.*'], exclude: [] },
+        login: { required: false },
+        crawler: { headless: true, timeout: 30000, waitBetweenRequests: 100, maxRetries: 2 },
+        output: { directory: testOutputDir, format: 'markdown' }
+      };
+      fs.writeFileSync(testConfigPath, JSON.stringify(config, null, 2));
+
+      await crawler.initialize(testConfigPath);
+
+      expect(crawler.crawlJobService).toBeDefined();
+      expect(crawler.urlProcessingService).toBeDefined();
+      expect(crawler.browserCrawlProcessor).toBeDefined();
+      expect(crawler.pageStorage).toBeDefined();
+      expect(crawler.metricsAdapter).toBeDefined();
+      expect(crawler.loginOrchestrationService).toBeDefined();
+      expect(crawler.linkManager.links[0].status).toBe('unfetched');
     });
   });
 
@@ -358,6 +388,45 @@ describe('CrawlerMain Integration Tests', () => {
       // When login is not required, isLoggedIn should remain false
       expect(crawler.isLoggedIn).toBe(false);
       expect(crawler.config.login.required).toBe(false);
+    });
+  });
+
+  describe('processBatch concurrency', () => {
+    test('should process URLs concurrently when crawler.concurrency > 1', async () => {
+      const config = {
+        name: 'concurrent-crawler',
+        seedUrls: ['https://example.com/1', 'https://example.com/2', 'https://example.com/3'],
+        urlRules: { include: ['.*'], exclude: [] },
+        login: { required: false },
+        crawler: {
+          headless: true,
+          timeout: 30000,
+          waitBetweenRequests: 0,
+          maxRetries: 1,
+          concurrency: 3
+        },
+        output: { directory: testOutputDir, format: 'markdown' }
+      };
+
+      fs.writeFileSync(testConfigPath, JSON.stringify(config, null, 2));
+      await crawler.initialize(testConfigPath);
+
+      let active = 0;
+      let maxActive = 0;
+      crawler.browserCrawlProcessor.processUrl = jest.fn(async (url) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise(resolve => setTimeout(resolve, 20));
+        active -= 1;
+        crawler.urlProcessingService.markFetched(url);
+        return true;
+      });
+
+      await crawler.processBatch(crawler.linkManager.links);
+
+      expect(maxActive).toBeGreaterThan(1);
+      expect(crawler.statsTracker.getStats().crawledUrls).toBe(3);
+      expect(crawler.linkManager.links.every(l => l.status === 'fetched')).toBe(true);
     });
   });
 });

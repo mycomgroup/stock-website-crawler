@@ -297,5 +297,15 @@ describe('UrlProcessingService', () => {
       service.handleFailure('https://example.com/page', new Error('Error'));
       expect(link.status).toBe('failed');
     });
+
+    test('should persist links when linksFile is configured', () => {
+      mockLinkManager.saveLinks = jest.fn();
+      const service = new UrlProcessingService(mockLinkManager, mockLogger, 3, '/tmp/links.txt');
+      mockLinkManager.links = [{ url: 'https://example.com/page', status: 'unfetched' }];
+
+      service.markFetching('https://example.com/page');
+
+      expect(mockLinkManager.saveLinks).toHaveBeenCalledWith('/tmp/links.txt', mockLinkManager.links);
+    });
   });
 });

@@ -140,13 +140,14 @@ class LinkFinder {
   async extractLinks(page, urlRules, options = {}) {
     try {
       // 获取当前页面的URL作为基础URL
-      const baseUrl = page.url();
+      const rawPageUrl = typeof page.url === 'function' ? page.url() : '';
+      const baseUrl = options.baseUrl || (rawPageUrl && rawPageUrl !== 'about:blank' ? rawPageUrl : '');
 
       // 针对动态站点，等待链接元素渲染
       if (options.fetchMethod !== 'request') {
         await page.waitForFunction(
-          () => document.querySelectorAll('a[href]').length > 0 || (document.body?.innerText || '').length > 400,
-          { timeout: 12000 }
+          () => document.querySelectorAll('a[href]').length > 0 || (document.body?.innerText || '').trim().length > 40,
+          { timeout: 4000 }
         ).catch(() => {});
       }
 
@@ -170,15 +171,18 @@ class LinkFinder {
 
       // 从页面中提取所有链接
       // 优先查找包含 api-key 的链接（针对 lixinger.com 等API文档站点）
-      const links = await page.evaluate(() => {
+      const links = await page.evaluate((explicitBaseUrl) => {
         const allLinks = new Set();
+        const resolveBase = explicitBaseUrl
+          || (document.baseURI && document.baseURI !== 'about:blank' ? document.baseURI : '')
+          || (window.location && window.location.href && window.location.href !== 'about:blank' ? window.location.href : '');
 
         // 查找所有包含 api-key 的链接
         document.querySelectorAll('a[href*="api-key="]').forEach((a) => {
           const href = a.getAttribute('href');
           if (href) {
             try {
-              const url = href.startsWith('http') ? href : new URL(href, window.location.origin).href;
+              const url = href.startsWith('http') ? href : new URL(href, resolveBase).href;
 
               // 验证 api-key 参数的有效性
               const urlObj = new URL(url);
@@ -221,7 +225,7 @@ class LinkFinder {
               // 转换为绝对URL
               const absoluteUrl = href.startsWith('http')
                 ? href
-                : new URL(href, window.location.origin).href;
+                : new URL(href, resolveBase).href;
               allLinks.add(absoluteUrl);
             } catch {
               // URL 解析失败，跳过
@@ -236,7 +240,7 @@ class LinkFinder {
                 // routerLink 可能是相对路径，需要转换为绝对URL
                 const url = routerLink.startsWith('http')
                   ? routerLink
-                  : new URL(routerLink, window.location.origin).href;
+                  : new URL(routerLink, resolveBase).href;
                 allLinks.add(url);
               } catch {
                 // routerLink 解析失败，跳过无效链接
@@ -251,7 +255,7 @@ class LinkFinder {
               try {
                 const url = routerLink.startsWith('http')
                   ? routerLink
-                  : new URL(routerLink, window.location.origin).href;
+                  : new URL(routerLink, resolveBase).href;
                 allLinks.add(url);
               } catch {
                 // routerLink 解析失败，跳过无效链接
@@ -261,7 +265,7 @@ class LinkFinder {
         }
 
         return Array.from(allLinks);
-      });
+      }, baseUrl);
 
       // 转换为绝对URL
       const absoluteLinks = links.map(link => toAbsoluteUrl(link, baseUrl));
