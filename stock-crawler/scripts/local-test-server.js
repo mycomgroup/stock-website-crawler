@@ -283,7 +283,7 @@ export function startLocalTestServer(port = 0, host = '127.0.0.1') {
         state,
         port: addr.port,
         baseUrl: `http://${host}:${addr.port}`,
-        close: () => new Promise(res => server.close(() => res()))
+        close: () => new Promise(res => { server.close(() => res()); server.closeIdleConnections?.(); server.closeAllConnections?.(); })
       });
     });
   });

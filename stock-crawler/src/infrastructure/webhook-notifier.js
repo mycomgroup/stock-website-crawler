@@ -19,11 +19,15 @@ class WebhookNotifier {
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    timer.unref?.();
 
     try {
       const response = await fetch(this.webhookUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Connection: 'close'
+        },
         body: JSON.stringify({
           event,
           timestamp: new Date().toISOString(),
@@ -32,8 +36,12 @@ class WebhookNotifier {
         signal: controller.signal
       });
 
-      if (!response.ok) {
-        this.logger?.warn(`Webhook notification failed: HTTP ${response.status}`);
+      const ok = response.ok;
+      const status = response.status;
+      await response.body?.cancel().catch(() => {});
+
+      if (!ok) {
+        this.logger?.warn(`Webhook notification failed: HTTP ${status}`);
         return false;
       }
 

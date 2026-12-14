@@ -1,4 +1,7 @@
+import { jest } from '@jest/globals';
 import BrowserManager from '../src/browser-manager.js';
+
+jest.setTimeout(30000);
 
 describe('BrowserManager', () => {
   let browserManager;

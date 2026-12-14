@@ -18,8 +18,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: stock-crawler/package-lock.json
 
       - name: Install dependencies
         working-directory: stock-crawler
@@ -31,4 +29,4 @@ jobs:
 
       - name: Run unit and integration tests
         working-directory: stock-crawler
-        run: npm test
+        run: npm test -- --maxWorkers=2
